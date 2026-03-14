@@ -1,0 +1,1 @@
+What is the distribution of throughput times throughout the process?

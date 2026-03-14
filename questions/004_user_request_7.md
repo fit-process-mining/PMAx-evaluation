@@ -1,0 +1,1 @@
+Can we assume that applicants confronted with more requests for completion are more likely to not accept the final offer?

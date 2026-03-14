@@ -1,0 +1,12 @@
+metric,value
+cases,31509.0
+mean_throughput_days,21.899605591087365
+median_throughput_days,19.087739212962962
+std_throughput_days,13.169232533284298
+min_throughput_days,0.0023271064814814816
+p10_throughput_days,7.874687185185185
+p25_throughput_days,11.324672210648147
+p75_throughput_days,31.495728541666665
+p90_throughput_days,35.0548947962963
+p95_throughput_days,42.52102950925926
+max_throughput_days,286.07243812499996

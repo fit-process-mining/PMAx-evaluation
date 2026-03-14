@@ -1,0 +1,7 @@
+metric,value
+total_cases,31509.0
+cases_with_more_than_one_offer,8559.0
+share_with_more_than_one_offer,0.27163667523564694
+baseline_success_rate_all_cases,0.5467644165159161
+success_rate_more_than_one_offer,0.5900221988550064
+success_rate_zero_or_one_offer,0.5306318082788671

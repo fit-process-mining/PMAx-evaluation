@@ -1,0 +1,8 @@
+metric,value
+total_cases,31509.0
+avg_events_per_case,38.15630454790695
+median_events_per_case,35.0
+avg_unique_activities_per_case,15.532324097876797
+avg_duration_days,21.899605591087365
+median_duration_days,19.087739212962962
+max_duration_days,286.07243812499996

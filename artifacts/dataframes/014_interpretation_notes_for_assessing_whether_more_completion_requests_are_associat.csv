@@ -1,0 +1,4 @@
+interpretation_note
+Use the grouped acceptance rates and the correlation metric to assess whether more completion requests are associated with lower acceptance.
+This is observational evidence only and does not by itself prove causality.
+Final offer acceptance is operationalized as presence of activity O_Accepted in the case.

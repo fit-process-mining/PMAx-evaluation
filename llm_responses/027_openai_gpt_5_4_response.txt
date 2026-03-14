@@ -1,0 +1,325 @@
+Provider: OpenAI
+Model: gpt-5.4
+Request JSON: C:\Users\berti\antonnew\ProMoAI\temp\artifacts\pmax_20260313_135224_c2af25cd\llm_requests\027_openai_gpt_5_4_request.json
+
+Extracted Response Text
+=======================
+```python
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+# Work on the current event log
+log_df = api.event_log.copy()
+
+# Define case id
+case_col = "case:concept:name"
+
+# -----------------------------
+# 1) Count offers per customer/case
+# -----------------------------
+offers_per_case = (
+    log_df.loc[log_df["OfferID"].notna(), [case_col, "OfferID"]]
+    .drop_duplicates()
+    .groupby(case_col, as_index=False)
+    .agg(number_of_offers=("OfferID", "nunique"))
+)
+
+all_cases = log_df[[case_col]].drop_duplicates()
+offers_per_case = all_cases.merge(offers_per_case, on=case_col, how="left")
+offers_per_case["number_of_offers"] = offers_per_case["number_of_offers"].fillna(0).astype(int)
+
+# -----------------------------
+# 2) Define success at case level
+# -----------------------------
+case_success = (
+    log_df.groupby(case_col)
+    .agg(success=("concept:name", lambda x: bool((x == "O_Accepted").any())))
+    .reset_index()
+)
+
+analysis_df = offers_per_case.merge(case_success, on=case_col, how="left")
+analysis_df["success"] = analysis_df["success"].fillna(False)
+analysis_df["more_than_one_offer"] = analysis_df["number_of_offers"] > 1
+
+# -----------------------------
+# 3) How many customers ask for more than one offer?
+# -----------------------------
+offer_count_summary = (
+    analysis_df.groupby("more_than_one_offer", as_index=False)
+    .agg(
+        cases=(case_col, "count"),
+        successful_cases=("success", "sum")
+    )
+)
+offer_count_summary["success_rate"] = offer_count_summary["successful_cases"] / offer_count_summary["cases"]
+
+api.save_dataframe(
+    offer_count_summary,
+    description="Number of cases with more than one offer versus zero or one offer, including success rates."
+)
+
+multi_offer_counts = pd.DataFrame(
+    {
+        "metric": [
+            "total_cases",
+            "cases_with_more_than_one_offer",
+            "share_with_more_than_one_offer",
+            "baseline_success_rate_all_cases",
+            "success_rate_more_than_one_offer",
+            "success_rate_zero_or_one_offer"
+        ],
+        "value": [
+            int(analysis_df[case_col].nunique()),
+            int(analysis_df["more_than_one_offer"].sum()),
+            float(analysis_df["more_than_one_offer"].mean()),
+            float(analysis_df["success"].mean()),
+            float(analysis_df.loc[analysis_df["more_than_one_offer"], "success"].mean()) if analysis_df["more_than_one_offer"].any() else np.nan,
+            float(analysis_df.loc[~analysis_df["more_than_one_offer"], "success"].mean()) if (~analysis_df["more_than_one_offer"]).any() else np.nan,
+        ]
+    }
+)
+
+api.save_dataframe(
+    multi_offer_counts,
+    description="Key metrics for prevalence of multi-offer cases and comparison of their success rate against the overall baseline."
+)
+
+# -----------------------------
+# 4) Compare success rate to baseline
+# -----------------------------
+pivot = pd.crosstab(
+    analysis_df["more_than_one_offer"],
+    analysis_df["success"]
+).reindex(index=[False, True], columns=[False, True], fill_value=0)
+
+contingency = pivot.reset_index().rename(
+    columns={
+        "more_than_one_offer": "more_than_one_offer",
+        False: "success_false",
+        True: "success_true"
+    }
+)
+
+api.save_dataframe(
+    contingency,
+    description="Contingency table for success versus whether a case has more than one offer."
+)
+
+# Chi-square statistic (without p-value, to avoid non-whitelisted imports)
+observed = pivot.to_numpy(dtype=float)
+row_totals = observed.sum(axis=1, keepdims=True)
+col_totals = observed.sum(axis=0, keepdims=True)
+grand_total = observed.sum()
+
+if grand_total > 0:
+    expected = (row_totals @ col_totals) / grand_total
+    valid = expected > 0
+    chi2_stat = float((((observed - expected) ** 2) / np.where(valid, expected, np.nan))[valid].sum())
+else:
+    chi2_stat = np.nan
+
+# Additional practical significance metrics
+success_rate_multi = (
+    float(analysis_df.loc[analysis_df["more_than_one_offer"], "success"].mean())
+    if analysis_df["more_than_one_offer"].any()
+    else np.nan
+)
+success_rate_baseline = float(analysis_df["success"].mean())
+success_rate_non_multi = (
+    float(analysis_df.loc[~analysis_df["more_than_one_offer"], "success"].mean())
+    if (~analysis_df["more_than_one_offer"]).any()
+    else np.nan
+)
+
+# Relative risk and odds ratio
+multi_success = float(pivot.loc[True, True])
+multi_fail = float(pivot.loc[True, False])
+non_multi_success = float(pivot.loc[False, True])
+non_multi_fail = float(pivot.loc[False, False])
+
+relative_risk = (
+    (success_rate_multi / success_rate_non_multi)
+    if pd.notna(success_rate_multi) and pd.notna(success_rate_non_multi) and success_rate_non_multi != 0
+    else np.nan
+)
+
+odds_ratio = (
+    ((multi_success / multi_fail) / (non_multi_success / non_multi_fail))
+    if multi_fail != 0 and non_multi_fail != 0 and non_multi_success != 0
+    else np.nan
+)
+
+significance_df = pd.DataFrame(
+    {
+        "metric": [
+            "success_rate_all_cases",
+            "success_rate_cases_with_more_than_one_offer",
+            "success_rate_cases_with_zero_or_one_offer",
+            "difference_multi_offer_vs_all",
+            "difference_multi_offer_vs_zero_or_one",
+            "relative_risk_multi_vs_zero_or_one",
+            "odds_ratio_multi_vs_zero_or_one",
+            "chi_square_statistic_df_1"
+        ],
+        "value": [
+            success_rate_baseline,
+            success_rate_multi,
+            success_rate_non_multi,
+            success_rate_multi - success_rate_baseline if pd.notna(success_rate_multi) else np.nan,
+            success_rate_multi - success_rate_non_multi if pd.notna(success_rate_multi) and pd.notna(success_rate_non_multi) else np.nan,
+            relative_risk,
+            odds_ratio,
+            chi2_stat
+        ]
+    }
+)
+
+api.save_dataframe(
+    significance_df,
+    description="Comparison of success rates for cases with more than one offer against the baseline process, including effect-size metrics and chi-square statistic."
+)
+
+# -----------------------------
+# 5) Breakdown by exact number of offers
+# -----------------------------
+by_exact_offer_count = (
+    analysis_df.groupby("number_of_offers", as_index=False)
+    .agg(
+        cases=(case_col, "count"),
+        successful_cases=("success", "sum")
+    )
+)
+by_exact_offer_count["success_rate"] = by_exact_offer_count["successful_cases"] / by_exact_offer_count["cases"]
+
+api.save_dataframe(
+    by_exact_offer_count,
+    description="Success rate by exact number of distinct offers observed within a case."
+)
+
+# -----------------------------
+# 6) Visualizations
+# -----------------------------
+plot_counts = offer_count_summary.copy()
+plot_counts["group"] = plot_counts["more_than_one_offer"].map({False: "0-1 offer", True: ">1 offer"})
+
+fig1, ax1 = plt.subplots(figsize=(7, 5))
+ax1.bar(plot_counts["group"], plot_counts["cases"])
+ax1.set_title("Cases by Number of Offers")
+ax1.set_xlabel("Offer group")
+ax1.set_ylabel("Number of cases")
+
+api.save_visualization(
+    fig1,
+    description="Bar chart comparing the number of cases with zero or one offer against cases with more than one offer.",
+    data=plot_counts[["group", "cases", "successful_cases", "success_rate"]]
+)
+
+plot_rates = plot_counts.copy()
+plot_rates["success_rate_pct"] = plot_rates["success_rate"] * 100.0
+
+fig2, ax2 = plt.subplots(figsize=(7, 5))
+ax2.bar(plot_rates["group"], plot_rates["success_rate_pct"])
+ax2.set_title("Success Rate by Offer Group")
+ax2.set_xlabel("Offer group")
+ax2.set_ylabel("Success rate (%)")
+
+api.save_visualization(
+    fig2,
+    description="Bar chart comparing success rates between cases with zero or one offer and cases with more than one offer.",
+    data=plot_rates[["group", "cases", "success_rate", "success_rate_pct"]]
+)
+
+plot_exact = by_exact_offer_count.copy()
+plot_exact["success_rate_pct"] = plot_exact["success_rate"] * 100.0
+
+fig3, ax3 = plt.subplots(figsize=(10, 5))
+ax3.bar(plot_exact["number_of_offers"].astype(str), plot_exact["success_rate_pct"])
+ax3.set_title("Success Rate by Exact Number of Offers")
+ax3.set_xlabel("Number of distinct offers in case")
+ax3.set_ylabel("Success rate (%)")
+
+api.save_visualization(
+    fig3,
+    description="Bar chart showing how success rate varies by the exact number of distinct offers associated with a case.",
+    data=plot_exact
+)
+
+# Return the event log unchanged
+final_event_log = api.event_log
+```
+
+Raw Response JSON
+=================
+{
+  "id": "resp_02aafb4643ab0bdd0069b41879ed00819494426c24430f266d",
+  "object": "response",
+  "created_at": 1773410425,
+  "status": "completed",
+  "background": false,
+  "billing": {
+    "payer": "developer"
+  },
+  "completed_at": 1773410448,
+  "error": null,
+  "frequency_penalty": 0.0,
+  "incomplete_details": null,
+  "instructions": null,
+  "max_output_tokens": null,
+  "max_tool_calls": null,
+  "model": "gpt-5.4-2026-03-05",
+  "output": [
+    {
+      "id": "msg_02aafb4643ab0bdd0069b4187ba9208194a85a637167962f40",
+      "type": "message",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "annotations": [],
+          "logprobs": [],
+          "text": "```python\nimport pandas as pd\nimport numpy as np\nimport matplotlib.pyplot as plt\n\n# Work on the current event log\nlog_df = api.event_log.copy()\n\n# Define case id\ncase_col = \"case:concept:name\"\n\n# -----------------------------\n# 1) Count offers per customer/case\n# -----------------------------\noffers_per_case = (\n    log_df.loc[log_df[\"OfferID\"].notna(), [case_col, \"OfferID\"]]\n    .drop_duplicates()\n    .groupby(case_col, as_index=False)\n    .agg(number_of_offers=(\"OfferID\", \"nunique\"))\n)\n\nall_cases = log_df[[case_col]].drop_duplicates()\noffers_per_case = all_cases.merge(offers_per_case, on=case_col, how=\"left\")\noffers_per_case[\"number_of_offers\"] = offers_per_case[\"number_of_offers\"].fillna(0).astype(int)\n\n# -----------------------------\n# 2) Define success at case level\n# -----------------------------\ncase_success = (\n    log_df.groupby(case_col)\n    .agg(success=(\"concept:name\", lambda x: bool((x == \"O_Accepted\").any())))\n    .reset_index()\n)\n\nanalysis_df = offers_per_case.merge(case_success, on=case_col, how=\"left\")\nanalysis_df[\"success\"] = analysis_df[\"success\"].fillna(False)\nanalysis_df[\"more_than_one_offer\"] = analysis_df[\"number_of_offers\"] > 1\n\n# -----------------------------\n# 3) How many customers ask for more than one offer?\n# -----------------------------\noffer_count_summary = (\n    analysis_df.groupby(\"more_than_one_offer\", as_index=False)\n    .agg(\n        cases=(case_col, \"count\"),\n        successful_cases=(\"success\", \"sum\")\n    )\n)\noffer_count_summary[\"success_rate\"] = offer_count_summary[\"successful_cases\"] / offer_count_summary[\"cases\"]\n\napi.save_dataframe(\n    offer_count_summary,\n    description=\"Number of cases with more than one offer versus zero or one offer, including success rates.\"\n)\n\nmulti_offer_counts = pd.DataFrame(\n    {\n        \"metric\": [\n            \"total_cases\",\n            \"cases_with_more_than_one_offer\",\n            \"share_with_more_than_one_offer\",\n            \"baseline_success_rate_all_cases\",\n            \"success_rate_more_than_one_offer\",\n            \"success_rate_zero_or_one_offer\"\n        ],\n        \"value\": [\n            int(analysis_df[case_col].nunique()),\n            int(analysis_df[\"more_than_one_offer\"].sum()),\n            float(analysis_df[\"more_than_one_offer\"].mean()),\n            float(analysis_df[\"success\"].mean()),\n            float(analysis_df.loc[analysis_df[\"more_than_one_offer\"], \"success\"].mean()) if analysis_df[\"more_than_one_offer\"].any() else np.nan,\n            float(analysis_df.loc[~analysis_df[\"more_than_one_offer\"], \"success\"].mean()) if (~analysis_df[\"more_than_one_offer\"]).any() else np.nan,\n        ]\n    }\n)\n\napi.save_dataframe(\n    multi_offer_counts,\n    description=\"Key metrics for prevalence of multi-offer cases and comparison of their success rate against the overall baseline.\"\n)\n\n# -----------------------------\n# 4) Compare success rate to baseline\n# -----------------------------\npivot = pd.crosstab(\n    analysis_df[\"more_than_one_offer\"],\n    analysis_df[\"success\"]\n).reindex(index=[False, True], columns=[False, True], fill_value=0)\n\ncontingency = pivot.reset_index().rename(\n    columns={\n        \"more_than_one_offer\": \"more_than_one_offer\",\n        False: \"success_false\",\n        True: \"success_true\"\n    }\n)\n\napi.save_dataframe(\n    contingency,\n    description=\"Contingency table for success versus whether a case has more than one offer.\"\n)\n\n# Chi-square statistic (without p-value, to avoid non-whitelisted imports)\nobserved = pivot.to_numpy(dtype=float)\nrow_totals = observed.sum(axis=1, keepdims=True)\ncol_totals = observed.sum(axis=0, keepdims=True)\ngrand_total = observed.sum()\n\nif grand_total > 0:\n    expected = (row_totals @ col_totals) / grand_total\n    valid = expected > 0\n    chi2_stat = float((((observed - expected) ** 2) / np.where(valid, expected, np.nan))[valid].sum())\nelse:\n    chi2_stat = np.nan\n\n# Additional practical significance metrics\nsuccess_rate_multi = (\n    float(analysis_df.loc[analysis_df[\"more_than_one_offer\"], \"success\"].mean())\n    if analysis_df[\"more_than_one_offer\"].any()\n    else np.nan\n)\nsuccess_rate_baseline = float(analysis_df[\"success\"].mean())\nsuccess_rate_non_multi = (\n    float(analysis_df.loc[~analysis_df[\"more_than_one_offer\"], \"success\"].mean())\n    if (~analysis_df[\"more_than_one_offer\"]).any()\n    else np.nan\n)\n\n# Relative risk and odds ratio\nmulti_success = float(pivot.loc[True, True])\nmulti_fail = float(pivot.loc[True, False])\nnon_multi_success = float(pivot.loc[False, True])\nnon_multi_fail = float(pivot.loc[False, False])\n\nrelative_risk = (\n    (success_rate_multi / success_rate_non_multi)\n    if pd.notna(success_rate_multi) and pd.notna(success_rate_non_multi) and success_rate_non_multi != 0\n    else np.nan\n)\n\nodds_ratio = (\n    ((multi_success / multi_fail) / (non_multi_success / non_multi_fail))\n    if multi_fail != 0 and non_multi_fail != 0 and non_multi_success != 0\n    else np.nan\n)\n\nsignificance_df = pd.DataFrame(\n    {\n        \"metric\": [\n            \"success_rate_all_cases\",\n            \"success_rate_cases_with_more_than_one_offer\",\n            \"success_rate_cases_with_zero_or_one_offer\",\n            \"difference_multi_offer_vs_all\",\n            \"difference_multi_offer_vs_zero_or_one\",\n            \"relative_risk_multi_vs_zero_or_one\",\n            \"odds_ratio_multi_vs_zero_or_one\",\n            \"chi_square_statistic_df_1\"\n        ],\n        \"value\": [\n            success_rate_baseline,\n            success_rate_multi,\n            success_rate_non_multi,\n            success_rate_multi - success_rate_baseline if pd.notna(success_rate_multi) else np.nan,\n            success_rate_multi - success_rate_non_multi if pd.notna(success_rate_multi) and pd.notna(success_rate_non_multi) else np.nan,\n            relative_risk,\n            odds_ratio,\n            chi2_stat\n        ]\n    }\n)\n\napi.save_dataframe(\n    significance_df,\n    description=\"Comparison of success rates for cases with more than one offer against the baseline process, including effect-size metrics and chi-square statistic.\"\n)\n\n# -----------------------------\n# 5) Breakdown by exact number of offers\n# -----------------------------\nby_exact_offer_count = (\n    analysis_df.groupby(\"number_of_offers\", as_index=False)\n    .agg(\n        cases=(case_col, \"count\"),\n        successful_cases=(\"success\", \"sum\")\n    )\n)\nby_exact_offer_count[\"success_rate\"] = by_exact_offer_count[\"successful_cases\"] / by_exact_offer_count[\"cases\"]\n\napi.save_dataframe(\n    by_exact_offer_count,\n    description=\"Success rate by exact number of distinct offers observed within a case.\"\n)\n\n# -----------------------------\n# 6) Visualizations\n# -----------------------------\nplot_counts = offer_count_summary.copy()\nplot_counts[\"group\"] = plot_counts[\"more_than_one_offer\"].map({False: \"0-1 offer\", True: \">1 offer\"})\n\nfig1, ax1 = plt.subplots(figsize=(7, 5))\nax1.bar(plot_counts[\"group\"], plot_counts[\"cases\"])\nax1.set_title(\"Cases by Number of Offers\")\nax1.set_xlabel(\"Offer group\")\nax1.set_ylabel(\"Number of cases\")\n\napi.save_visualization(\n    fig1,\n    description=\"Bar chart comparing the number of cases with zero or one offer against cases with more than one offer.\",\n    data=plot_counts[[\"group\", \"cases\", \"successful_cases\", \"success_rate\"]]\n)\n\nplot_rates = plot_counts.copy()\nplot_rates[\"success_rate_pct\"] = plot_rates[\"success_rate\"] * 100.0\n\nfig2, ax2 = plt.subplots(figsize=(7, 5))\nax2.bar(plot_rates[\"group\"], plot_rates[\"success_rate_pct\"])\nax2.set_title(\"Success Rate by Offer Group\")\nax2.set_xlabel(\"Offer group\")\nax2.set_ylabel(\"Success rate (%)\")\n\napi.save_visualization(\n    fig2,\n    description=\"Bar chart comparing success rates between cases with zero or one offer and cases with more than one offer.\",\n    data=plot_rates[[\"group\", \"cases\", \"success_rate\", \"success_rate_pct\"]]\n)\n\nplot_exact = by_exact_offer_count.copy()\nplot_exact[\"success_rate_pct\"] = plot_exact[\"success_rate\"] * 100.0\n\nfig3, ax3 = plt.subplots(figsize=(10, 5))\nax3.bar(plot_exact[\"number_of_offers\"].astype(str), plot_exact[\"success_rate_pct\"])\nax3.set_title(\"Success Rate by Exact Number of Offers\")\nax3.set_xlabel(\"Number of distinct offers in case\")\nax3.set_ylabel(\"Success rate (%)\")\n\napi.save_visualization(\n    fig3,\n    description=\"Bar chart showing how success rate varies by the exact number of distinct offers associated with a case.\",\n    data=plot_exact\n)\n\n# Return the event log unchanged\nfinal_event_log = api.event_log\n```"
+        }
+      ],
+      "phase": "final_answer",
+      "role": "assistant"
+    }
+  ],
+  "parallel_tool_calls": true,
+  "presence_penalty": 0.0,
+  "previous_response_id": null,
+  "prompt_cache_key": null,
+  "prompt_cache_retention": null,
+  "reasoning": {
+    "effort": "none",
+    "summary": null
+  },
+  "safety_identifier": null,
+  "service_tier": "default",
+  "store": true,
+  "temperature": 1.0,
+  "text": {
+    "format": {
+      "type": "text"
+    },
+    "verbosity": "medium"
+  },
+  "tool_choice": "auto",
+  "tools": [],
+  "top_logprobs": 0,
+  "top_p": 0.98,
+  "truncation": "disabled",
+  "usage": {
+    "input_tokens": 12961,
+    "input_tokens_details": {
+      "cached_tokens": 10752
+    },
+    "output_tokens": 1966,
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "total_tokens": 14927
+  },
+  "user": null,
+  "metadata": {}
+}
